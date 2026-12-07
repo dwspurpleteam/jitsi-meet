@@ -3,7 +3,7 @@ const { chromium } = require('playwright-core');
 (async () => {
     const browser = await chromium.launch({
         channel: 'chrome',
-        args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--no-sandbox']
+        args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--no-sandbox']
     });
     try {
         const pages = [];
@@ -27,7 +27,12 @@ const { chromium } = require('playwright-core');
         }
         for (const page of pages) {
             await page.waitForFunction(() => window.APP?.conference?._room?.getParticipants?.().length >= 2, null, { timeout: 90000 });
-            await page.waitForFunction(() => window.__connections.some(pc => pc.connectionState === 'connected'), null, { timeout: 90000 });
+            try {
+                await page.waitForFunction(() => window.__connections.some(pc => pc.connectionState === 'connected'), null, { timeout: 45000 });
+            } catch (error) {
+                console.log('connection states:', await page.evaluate(() => window.__connections.map(pc => ({ connection: pc.connectionState, ice: pc.iceConnectionState }))));
+                throw error;
+            }
             console.log('connected participants:', await page.evaluate(() => window.APP.conference._room.getParticipants().length));
         }
     } finally {

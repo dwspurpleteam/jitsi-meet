@@ -31,6 +31,7 @@ jobs:
       - name: Container logs on failure
         if: failure()
         run: |
+          docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.CPUPerc}}'
           for name in jitsiprosody jitsijicofo jitsijvb jitsiweb; do
             docker logs --tail 80 "$name" || true
           done
