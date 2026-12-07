@@ -1,3 +1,4 @@
+# Build web assets from this repository before adding them to the runtime image.
 FROM node:24-bookworm AS build
 WORKDIR /src
 COPY . .
