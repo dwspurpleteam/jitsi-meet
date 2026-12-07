@@ -25,6 +25,7 @@ jobs:
           docker run -d --name jitsiweb --network jitsi-smoke --memory 128m -p 127.0.0.1:18080:8000 -e PUBLIC_URL=http://localhost:18080 -e XMPP_BOSH_URL_BASE=http://jitsiprosody:5280 -e ENABLE_XMPP_WEBSOCKET=0 -e DISABLE_HTTPS=1 ghcr.io/dwspurpleteam/jitsi-meet:2780352d11156b4e75ba90d9fe27e5f63633daed
       - name: Test conference
         run: |
+          curl --retry 30 --retry-delay 2 --retry-connrefused --fail http://localhost:18080/ >/dev/null
           npm install --prefix /tmp/jitsi-browser --no-audit --no-fund playwright-core
           NODE_PATH=/tmp/jitsi-browser/node_modules node .github/scripts/jitsi-smoke.js
       - name: Container logs on failure
