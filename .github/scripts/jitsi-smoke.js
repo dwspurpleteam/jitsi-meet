@@ -34,6 +34,16 @@ const { chromium } = require('playwright-core');
                 throw error;
             }
             console.log('connected participants:', await page.evaluate(() => window.APP.conference._room.getParticipants().length));
+            const ports = await page.evaluate(async () => {
+                const pc = window.__connections.find(p => p.connectionState === 'connected');
+                const stats = await pc.getStats();
+                return [...stats.values()]
+                    .filter(s => s.type === 'transport' && s.selectedCandidatePairId)
+                    .map(s => stats.get(stats.get(s.selectedCandidatePairId)?.remoteCandidateId)?.port)
+                    .filter(Boolean);
+            });
+            console.log('selected remote ports:', ports);
+            if (!ports.includes(443)) throw new Error('media did not use the mapped UDP port');
         }
     } finally {
         await browser.close();
