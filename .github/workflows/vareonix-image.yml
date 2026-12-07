@@ -32,8 +32,8 @@ jobs:
           docker network create jitsi-smoke
           docker run -d --name jitsiprosody --network jitsi-smoke --memory 128m -e JICOFO_AUTH_PASSWORD=testpassword -e JVB_AUTH_PASSWORD=testpassword ghcr.io/jitsi/prosody:stable-11509-2
           docker run -d --name jitsijicofo --network jitsi-smoke --memory 256m -e XMPP_SERVER=jitsiprosody -e JICOFO_AUTH_PASSWORD=testpassword -e JICOFO_MAX_MEMORY=128m ghcr.io/jitsi/jicofo:stable-11509-2
-          docker run -d --name jitsijvb --network jitsi-smoke --memory 384m -e XMPP_SERVER=jitsiprosody -e JVB_AUTH_PASSWORD=testpassword -e JVB_ADVERTISE_IPS=127.0.0.1 -e JVB_PORT=443 -e VIDEOBRIDGE_MAX_MEMORY=192m ghcr.io/jitsi/jvb:stable-11509-2
-          docker run -d --name jitsiweb --network jitsi-smoke --memory 128m -p 127.0.0.1:18080:8000 -e PUBLIC_URL=http://localhost:18080 -e XMPP_BOSH_URL_BASE=http://jitsiprosody:5280 -e ENABLE_XMPP_WEBSOCKET=0 -e DISABLE_HTTPS=1 "$IMAGE"
+          docker run -d --name jitsijvb --network jitsi-smoke --memory 384m -e XMPP_SERVER=jitsiprosody -e JVB_AUTH_PASSWORD=testpassword -e JVB_ADVERTISE_IPS=127.0.0.1 -e VIDEOBRIDGE_MAX_MEMORY=192m ghcr.io/jitsi/jvb:stable-11509-2
+          docker run -d --name jitsiweb --network jitsi-smoke --memory 128m -p 127.0.0.1:18080:8000 -e PUBLIC_URL=http://localhost:18080 -e BOSH_RELATIVE=1 -e XMPP_BOSH_URL_BASE=http://jitsiprosody:5280 -e ENABLE_XMPP_WEBSOCKET=0 -e DISABLE_HTTPS=1 "$IMAGE"
           sleep 30
           for name in jitsiprosody jitsijicofo jitsijvb jitsiweb; do
             if [ "$(docker inspect -f '{{.State.Running}}' "$name")" != true ]; then
@@ -48,6 +48,4 @@ jobs:
           SHA: ${{ github.sha }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          if gh api repos/dwspurpleteam/deployer/contents/apps/calls/jitsiweb/vars/base.yaml >/dev/null 2>&1; then
-            gh api repos/dwspurpleteam/deployer/dispatches -f event_type=image -f 'client_payload[service]=jitsiweb' -f "client_payload[sha]=$SHA" -f "client_payload[repository]=$REPOSITORY"
-          fi
+          gh api repos/dwspurpleteam/deployer/dispatches -f event_type=image -f 'client_payload[service]=jitsiweb' -f "client_payload[sha]=$SHA" -f "client_payload[repository]=$REPOSITORY"
