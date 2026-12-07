@@ -34,16 +34,20 @@ const { chromium } = require('playwright-core');
                 throw error;
             }
             console.log('connected participants:', await page.evaluate(() => window.APP.conference._room.getParticipants().length));
-            const ports = await page.evaluate(async () => {
+            const candidates = await page.evaluate(async () => {
                 const pc = window.__connections.find(p => p.connectionState === 'connected');
                 const stats = await pc.getStats();
                 return [...stats.values()]
                     .filter(s => s.type === 'transport' && s.selectedCandidatePairId)
-                    .map(s => stats.get(stats.get(s.selectedCandidatePairId)?.remoteCandidateId)?.port)
+                    .map(s => stats.get(stats.get(s.selectedCandidatePairId)?.remoteCandidateId))
+                    .filter(Boolean)
+                    .map(s => ({ address: s.address, port: s.port }))
                     .filter(Boolean);
             });
-            console.log('selected remote ports:', ports);
-            if (!ports.includes(443)) throw new Error('media did not use the mapped UDP port');
+            console.log('selected remote candidates:', candidates);
+            if (!candidates.some(c => c.address === process.env.EXPECTED_JVB_HOST && c.port === 10000)) {
+                throw new Error('media did not use the published UDP port');
+            }
         }
     } finally {
         await browser.close();
