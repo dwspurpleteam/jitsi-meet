@@ -19,6 +19,10 @@ jobs:
       - name: Start containers
         run: |
           docker network create jitsi-smoke
+          docker run -d --name udpcheck --network jitsi-smoke -p 443:10000/udp python:3.13-alpine python -u -c 'import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(("0.0.0.0",10000)); data,addr=s.recvfrom(1024); s.sendto(data,addr)'
+          sleep 2
+          python3 -c 'import socket,subprocess; ip=subprocess.check_output(["hostname","-I"],text=True).split()[0]; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(4); s.sendto(b"test",(ip,443)); assert s.recv(16)==b"test"'
+          docker rm -f udpcheck
           docker run -d --name jitsiprosody --network jitsi-smoke --memory 128m -e JICOFO_AUTH_PASSWORD=testpassword -e JVB_AUTH_PASSWORD=testpassword ghcr.io/jitsi/prosody:stable-11509-2
           docker run -d --name jitsijicofo --network jitsi-smoke --memory 256m -e XMPP_SERVER=jitsiprosody -e JICOFO_AUTH_PASSWORD=testpassword -e JICOFO_MAX_MEMORY=128m ghcr.io/jitsi/jicofo:stable-11509-2
           docker run -d --name jitsijvb --network jitsi-smoke --memory 384m -p 443:10000/udp -e XMPP_SERVER=jitsiprosody -e JVB_AUTH_PASSWORD=testpassword -e JVB_ADVERTISE_IPS="$(hostname -I | awk '{print $1}')#443" -e VIDEOBRIDGE_MAX_MEMORY=192m ghcr.io/jitsi/jvb:stable-11509-2
