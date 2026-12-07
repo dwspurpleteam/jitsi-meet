@@ -15,24 +15,10 @@ const { chromium } = require('playwright-core');
             await page.addInitScript(() => {
                 const Original = window.RTCPeerConnection;
                 window.__connections = [];
-                window.__candidatePorts = [];
                 window.RTCPeerConnection = class extends Original {
                     constructor(...args) {
                         super(...args);
                         window.__connections.push(this);
-                    }
-                    setRemoteDescription(description) {
-                        if (description?.sdp) {
-                            window.__candidatePorts.push(...description.sdp.split('\r\n').filter(line => line.startsWith('a=candidate:')).map(line => line.split(' ')[5]));
-                            const lines = description.sdp.split('\r\n').filter(line => !line.startsWith('a=candidate:') || line.split(' ')[5] === '443');
-                            description = { type: description.type, sdp: lines.join('\r\n') };
-                        }
-                        return super.setRemoteDescription(description);
-                    }
-                    addIceCandidate(candidate) {
-                        if (candidate?.candidate) window.__candidatePorts.push(candidate.candidate.split(' ')[5]);
-                        if (candidate?.candidate && candidate.candidate.split(' ')[5] !== '443') return Promise.resolve();
-                        return super.addIceCandidate(candidate);
                     }
                 };
             });
@@ -45,7 +31,6 @@ const { chromium } = require('playwright-core');
                 await page.waitForFunction(() => window.__connections.some(pc => pc.connectionState === 'connected'), null, { timeout: 45000 });
             } catch (error) {
                 console.log('connection states:', await page.evaluate(() => window.__connections.map(pc => ({ connection: pc.connectionState, ice: pc.iceConnectionState }))));
-                console.log('candidate ports:', await page.evaluate(() => window.__candidatePorts));
                 throw error;
             }
             console.log('connected participants:', await page.evaluate(() => window.APP.conference._room.getParticipants().length));
