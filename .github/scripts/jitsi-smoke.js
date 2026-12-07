@@ -20,6 +20,17 @@ const { chromium } = require('playwright-core');
                         super(...args);
                         window.__connections.push(this);
                     }
+                    setRemoteDescription(description) {
+                        if (description?.sdp) {
+                            const lines = description.sdp.split('\r\n').filter(line => !line.startsWith('a=candidate:') || line.split(' ')[5] === '443');
+                            description = { type: description.type, sdp: lines.join('\r\n') };
+                        }
+                        return super.setRemoteDescription(description);
+                    }
+                    addIceCandidate(candidate) {
+                        if (candidate?.candidate && candidate.candidate.split(' ')[5] !== '443') return Promise.resolve();
+                        return super.addIceCandidate(candidate);
+                    }
                 };
             });
             pages.push(page);
