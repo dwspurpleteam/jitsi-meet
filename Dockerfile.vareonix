@@ -1,0 +1,18 @@
+FROM node:24-bookworm AS build
+WORKDIR /src
+COPY . .
+RUN npm ci && make
+
+FROM ghcr.io/jitsi/web:stable-11509-2
+USER root
+COPY --from=build /src/libs /usr/share/jitsi-meet/libs
+COPY --from=build /src/static /usr/share/jitsi-meet/static
+COPY --from=build /src/css/all.css /usr/share/jitsi-meet/css/all.css
+COPY --from=build /src/index.html /src/body.html /src/head.html /src/base.html /src/fonts.html /src/title.html /src/plugin.head.html /usr/share/jitsi-meet/
+COPY --from=build /src/images /usr/share/jitsi-meet/images
+COPY --from=build /src/fonts /usr/share/jitsi-meet/fonts
+COPY --from=build /src/lang /usr/share/jitsi-meet/lang
+COPY --from=build /src/sounds /usr/share/jitsi-meet/sounds
+COPY --from=build /src/manifest.json /src/pwa-worker.js /usr/share/jitsi-meet/
+COPY --from=build /src/interface_config.js /defaults/interface_config.js
+USER s6
