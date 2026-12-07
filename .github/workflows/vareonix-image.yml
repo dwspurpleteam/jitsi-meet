@@ -25,3 +25,12 @@ jobs:
           file: Dockerfile.vareonix
           push: true
           tags: ghcr.io/dwspurpleteam/jitsi-meet:${{ github.sha }}
+      - name: Request deployment
+        env:
+          GH_TOKEN: ${{ secrets.DEPLOYER_TOKEN }}
+          SHA: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if gh api repos/dwspurpleteam/deployer/contents/apps/calls/jitsiweb/vars/base.yaml >/dev/null 2>&1; then
+            gh api repos/dwspurpleteam/deployer/dispatches -f event_type=image -f 'client_payload[service]=jitsiweb' -f "client_payload[sha]=$SHA" -f "client_payload[repository]=$REPOSITORY"
+          fi
