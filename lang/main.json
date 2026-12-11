@@ -1623,6 +1623,31 @@
         "endedTitle": "Timer ended"
     },
     "toggleTopPanelLabel": "Toggle top panel",
+    "meetingPlugins": {
+        "title": "Plugins",
+        "close": "Close",
+        "loading": "Loading plugins…",
+        "error": "The plugin service is unavailable.",
+        "retry": "Retry",
+        "empty": "No plugins are available.",
+        "version": "Version",
+        "permissions": "Requested permissions",
+        "noPermissions": "No permissions requested.",
+        "activate": "Activate",
+        "deactivate": "Disconnect",
+        "dock": "Minimized windows",
+        "restore": "Restore {{window}}",
+        "move": "Move window",
+        "attach": "Dock",
+        "detach": "Float",
+        "minimize": "Minimize",
+        "resize": {
+            "nw": "Resize from top left",
+            "ne": "Resize from top right",
+            "sw": "Resize from bottom left",
+            "se": "Resize from bottom right"
+        }
+    },
     "toolbar": {
         "Settings": "Settings",
         "accessibilityLabel": {
