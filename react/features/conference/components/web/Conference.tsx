@@ -17,13 +17,12 @@ import Chat from '../../../chat/components/web/Chat';
 import { ChatTabs } from '../../../chat/constants';
 import CustomPanel from '../../../custom-panel/components/web/CustomPanel';
 import { isFileUploadingEnabled, processFiles } from '../../../file-sharing/functions.any';
-import MainFilmstrip from '../../../filmstrip/components/web/MainFilmstrip';
-import ScreenshareFilmstrip from '../../../filmstrip/components/web/ScreenshareFilmstrip';
-import StageFilmstrip from '../../../filmstrip/components/web/StageFilmstrip';
 import CalleeInfoContainer from '../../../invite/components/callee-info/CalleeInfoContainer';
 import LargeVideo from '../../../large-video/components/LargeVideo.web';
 import LobbyScreen from '../../../lobby/components/web/LobbyScreen';
 import { getIsLobbyVisible } from '../../../lobby/functions';
+import Catalog from '../../../meeting-plugins/Catalog';
+import { PluginHost } from '../../../meeting-plugins/PluginHost';
 import SecondScreenPortals from '../../../multi-screen/components/SecondScreenPortals';
 import { getOverlayToRender } from '../../../overlay/functions.web';
 import ParticipantsPane from '../../../participants-pane/components/web/ParticipantsPane';
@@ -47,6 +46,7 @@ import {
     abstractMapStateToProps
 } from '../AbstractConference';
 
+import ConferenceFilmstrips from './ConferenceFilmstrips';
 import ConferenceInfo from './ConferenceInfo';
 import { default as Notice } from './Notice';
 
@@ -305,9 +305,7 @@ class Conference extends AbstractConference<IProps, any> {
                         <LargeVideo />
                         {
                             _showPrejoin || _showLobby || (<>
-                                <StageFilmstrip />
-                                <ScreenshareFilmstrip />
-                                <MainFilmstrip />
+                                <ConferenceFilmstrips />
                             </>)
                         }
                     </div>
@@ -548,8 +546,11 @@ export default reactReduxConnect(_mapStateToProps)(translate(props => {
             onDragLeave = { handleDragLeave }
             onDragOver = { handleDragOver }
             onDrop = { handleDrop }>
-            {/* @ts-ignore */}
-            <Conference { ...props } />
+            <PluginHost>
+                {/* @ts-ignore */}
+                <Conference { ...props } />
+                <Catalog />
+            </PluginHost>
         </div>
     );
 }));

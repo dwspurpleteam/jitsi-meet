@@ -7,6 +7,8 @@ import { IReduxState } from '../../../app/types';
 import { isMobileBrowser } from '../../../base/environment/utils';
 import { getLocalParticipant, isLocalParticipantModerator } from '../../../base/participants/functions';
 import ContextMenu from '../../../base/ui/components/web/ContextMenu';
+import { usePluginHost } from '../../../meeting-plugins/PluginHost';
+import PluginsButton from '../../../meeting-plugins/PluginsButton';
 import { isReactionsButtonEnabled, shouldDisplayReactionsButtons } from '../../../reactions/functions.web';
 import { isCCTabEnabled } from '../../../subtitles/functions.any';
 import { isTranscribing } from '../../../transcribing/functions';
@@ -26,6 +28,7 @@ import {
 import { useKeyboardShortcuts, useToolboxButtons } from '../../hooks.web';
 import { IToolboxButton } from '../../types';
 import HangupButton from '../HangupButton';
+
 
 import { EndConferenceButton } from './EndConferenceButton';
 import HangupMenuButton from './HangupMenuButton';
@@ -75,6 +78,7 @@ export default function Toolbox({
     toolbarBackgroundColor: toolbarBackgroundColorProp
 }: IProps) {
     const { classes, cx } = useStyles();
+    const pluginHost = usePluginHost();
     const { t } = useTranslation();
     const dispatch = useDispatch();
     const _toolboxRef = useRef<HTMLDivElement>(null);
@@ -253,9 +257,11 @@ export default function Toolbox({
     const mainMenuButtons = reducedUI
         ? reducedUIButtons.mainMenuButtons
         : normalUIButtons.mainMenuButtons;
+    const pluginButtons: IToolboxButton[] = pluginHost
+        ? [ { Content: PluginsButton, group: 90, key: 'meeting-plugins' } ] : [];
     const overflowMenuButtons = reducedUI
-        ? []
-        : normalUIButtons.overflowMenuButtons;
+        ? pluginButtons
+        : [ ...normalUIButtons.overflowMenuButtons, ...pluginButtons ];
     const raiseHandInOverflowMenu = overflowMenuButtons.some(({ key }) => key === 'raisehand');
     const showReactionsInOverflowMenu = _shouldDisplayReactionsButtons
         && (

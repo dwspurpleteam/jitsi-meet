@@ -196,6 +196,7 @@ export interface IVirtualBackgroundConfig {
 }
 
 export interface IConfig {
+    meetingPlugins?: boolean;
     _desktopSharingSourceDevice?: string;
     _immediateReloadThreshold?: string;
     _peerConnStatusOutOfLastNTimeout?: number;
