@@ -4,32 +4,40 @@ import { useTranslation } from 'react-i18next';
 import { useDispatch, useSelector, useStore } from 'react-redux';
 
 import { IReduxState } from '../app/types';
+import Avatar from '../base/avatar/components/Avatar';
 import { getLocalParticipant, getParticipantDisplayName, getScreenshareParticipantDisplayName } from '../base/participants/functions';
 import { getHideSelfView } from '../base/settings/functions.any';
 import { setVisibleRemoteParticipants } from '../filmstrip/actions.any';
+import { setUserFilmstripWidth } from '../filmstrip/actions.web';
 import Thumbnail from '../filmstrip/components/web/Thumbnail';
-import { FILMSTRIP_TYPE } from '../filmstrip/constants';
+import { DEFAULT_FILMSTRIP_WIDTH, FILMSTRIP_TYPE, MIN_STAGE_VIEW_WIDTH } from '../filmstrip/constants';
 import { LAYOUTS } from '../video-layout/constants';
 import { getCurrentLayout } from '../video-layout/functions.web';
 
+import Panel from './Panel';
 import { usePluginHost } from './PluginHost';
+import WindowIcon from './WindowIcon';
 import { IActivation, iframeUrl } from './api';
 import { Corner, Rect, Size, clamp, fit, resize } from './geometry';
+import type { IPluginDocument } from './launch';
 
 
 type Placement = 'grid' | 'floating' | 'minimized';
-type Geometry = { mode: Placement; rect?: Rect; };
-type Card = { content: ReactNode; id: string; label: string; participantId?: string; };
+type Geometry = { mode: Placement; rect?: Rect; restoreGrid?: boolean; };
+type Card = { avatarId?: string; content: ReactNode; id: string; label: string; participantId?: string; };
 
 const defaultRect = { x: 16, y: 16, width: 320, height: 220 };
 const corners: Corner[] = [ 'nw', 'ne', 'sw', 'se' ];
 
-function PluginFrame({ activation, url }: { activation: IActivation; url: string; }) {
+function PluginFrame({ activation, entry, url }: { activation: IActivation; entry?: IPluginDocument; url: string; }) {
     const host = usePluginHost();
     const register = host?.registerFrame;
+    const secureLaunch = activation.ui?.secureLaunch === true;
     const ref = React.useCallback((frame: HTMLIFrameElement | null) => {
-        register?.(activation.activationId, frame);
-    }, [ activation.activationId, register ]);
+        register?.(activation.activationId, frame && {
+            documentNonce: entry?.nonce, element: frame, pluginId: activation.pluginId, secureLaunch
+        });
+    }, [ activation.activationId, activation.pluginId, entry, register, secureLaunch ]);
 
     return (
         <iframe
@@ -37,9 +45,53 @@ function PluginFrame({ activation, url }: { activation: IActivation; url: string
             ref = { ref }
             referrerPolicy = 'no-referrer'
             sandbox = 'allow-scripts'
-            src = { url }
+            src = { secureLaunch ? undefined : url }
+            srcDoc = { entry?.srcDoc }
             title = { activation.ui?.title } />
     );
+}
+
+function SecurePluginFrame({ activation, url }: { activation: IActivation; url: string; }) {
+    const { t } = useTranslation();
+    const [ document, setDocument ] = useState<IPluginDocument>();
+    const [ failed, setFailed ] = useState(false);
+    const [ attempt, setAttempt ] = useState(0);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        const signal = AbortSignal.any([ controller.signal, AbortSignal.timeout(5000) ]);
+
+        void import('./launch').then(({ loadPluginDocument }) => loadPluginDocument(url, signal)).then(entry => {
+            if (!signal.aborted) {
+                setDocument(entry);
+            }
+        }).catch(() => {
+            if (!controller.signal.aborted) {
+                setFailed(true);
+            }
+        });
+
+        return () => controller.abort();
+    }, [ attempt, url ]);
+
+    if (failed) {
+        return (
+            <div role = 'alert'>
+                <p>{ t('meetingPlugins.frameError') }</p>
+                <button
+                    onClick = { () => {
+                        setFailed(false);
+                        setAttempt(attempt + 1);
+                    } }
+                    type = 'button'>{ t('meetingPlugins.retry') }</button>
+            </div>
+        );
+    }
+
+    return document?.url === url ? <PluginFrame
+        activation = { activation }
+        entry = { document }
+        url = { url } /> : <p role = 'status'>{ t('meetingPlugins.frameLoading') }</p>;
 }
 
 export default function MeetingWindows() {
@@ -68,6 +120,12 @@ function Workspace() {
     const workspace = useRef<HTMLDivElement>(null);
     const dock = useRef<HTMLDivElement>(null);
     const tile = layout === LAYOUTS.TILE_VIEW;
+    const [ drawer, setDrawer ] = useState(false);
+    const [ preview, setPreview ] = useState<number>();
+    const preferred = useSelector((state: IReduxState) => state['features/filmstrip'].width.userSet);
+    const maxWidth = Math.max(size.width - MIN_STAGE_VIEW_WIDTH, Math.floor(size.width * 0.42), DEFAULT_FILMSTRIP_WIDTH);
+    const width = clamp(preview ?? preferred ?? 250, DEFAULT_FILMSTRIP_WIDTH, maxWidth);
+    const changeWidth = (value: number) => dispatch(setUserFilmstripWidth(clamp(value, DEFAULT_FILMSTRIP_WIDTH, maxWidth)));
     const ids = Array.from(new Set([
         ...(!hideSelf && local ? [ local ] : []),
         ...active.map(item => item.participantId),
@@ -76,6 +134,7 @@ function Workspace() {
         ...(names.localScreenShare ? [ names.localScreenShare.id ] : [])
     ])).filter(id => id && id !== (hideSelf ? local : '') && id !== 'local');
     const cards: Card[] = ids.map(id => ({
+        avatarId: id,
         id: `media:${id}`,
         participantId: id !== local && id !== names.localScreenShare?.id ? id : undefined,
         label: shares.includes(id) || id === names.localScreenShare?.id
@@ -87,14 +146,18 @@ function Workspace() {
 
     for (const activation of host.activations) {
         if (activation.state === 'ACTIVE' && activation.ui) {
-            const url = iframeUrl(activation.ui.url, host.callId);
+            const secure = activation.ui.secureLaunch === true;
+            const url = iframeUrl(activation.ui.url, host.callId, secure ? activation.activationId : undefined);
 
             if (url) {
+                const Frame = secure ? SecurePluginFrame : PluginFrame;
+
                 cards.push({
                     id: `plugin:${activation.activationId}`,
                     label: activation.ui.title,
-                    content: <PluginFrame
+                    content: <Frame
                         activation = { activation }
+                        key = { JSON.stringify([ activation.pluginId, local, url ]) }
                         url = { url } />
                 });
             }
@@ -162,6 +225,13 @@ function Workspace() {
     };
 
     const minimized = cards.filter(card => placements[card.id]?.mode === 'minimized');
+
+    useEffect(() => {
+        if (!minimized.length) {
+            setDrawer(false);
+        }
+    }, [ minimized.length ]);
+
     const gridCount = cards.filter(card => (placements[card.id]?.mode ?? 'grid') === 'grid').length;
     const columns = Math.max(1, Math.min(gridCount, Math.ceil(Math.sqrt(gridCount * size.width / (size.height || 1)))));
     const rows = Math.max(1, Math.ceil(gridCount / columns));
@@ -175,7 +245,7 @@ function Workspace() {
                 style = { tile ? {
                     gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
                     gridAutoRows: `minmax(116px, calc((100% - ${(rows - 1) * 8}px) / ${rows}))`
-                } : undefined }>
+                } : { width, gridAutoRows: Math.round(width * 9 / 16) + 36 } }>
                 {cards.map((card, index) => {
                     const state = placements[card.id] ?? { mode: 'grid' };
                     const initial = { ...defaultRect, x: 12 + (index % 8) * 22, y: 12 + (index % 8) * 22 };
@@ -196,24 +266,78 @@ function Workspace() {
                     );
                 })}
             </div>
+            {!tile && gridCount > 0 && <div
+                aria-label = { t('meetingPlugins.strip') }
+                aria-orientation = 'vertical'
+                aria-valuemax = { maxWidth }
+                aria-valuemin = { DEFAULT_FILMSTRIP_WIDTH }
+                aria-valuenow = { width }
+                className = 'meeting-strip-grip'
+                onDoubleClick = { () => changeWidth(250) }
+                onKeyDown = { event => {
+                    if ([ 'ArrowLeft', 'ArrowRight', 'Home', 'End' ].includes(event.key)) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        changeWidth(({ ArrowLeft: width + 16, ArrowRight: width - 16,
+                            Home: DEFAULT_FILMSTRIP_WIDTH, End: maxWidth })[event.key]!);
+                    }
+                } }
+                onLostPointerCapture = { () => setPreview(undefined) }
+                onPointerDown = { event => {
+                    if (event.isPrimary && !event.button) {
+                        event.currentTarget.setPointerCapture(event.pointerId);
+                    }
+                } }
+                onPointerMove = { event => {
+                    if (event.currentTarget.hasPointerCapture(event.pointerId) && workspace.current) {
+                        setPreview(Math.round(workspace.current.getBoundingClientRect().right - event.clientX - 6));
+                    }
+                } }
+                onPointerUp = { () => changeWidth(width) }
+                role = 'separator'
+                style = {{ right: width }}
+                tabIndex = { 0 }
+                title = { t('meetingPlugins.strip') } />}
             <div
-                aria-label = { t('meetingPlugins.dock') }
                 className = { `meeting-window-dock${dockTarget ? ' meeting-window-dock-target' : ''}` }
                 hidden = { !minimized.length && !dragging }
                 ref = { dock }>
+                <button
+                    aria-haspopup = 'dialog'
+                    aria-label = { t('meetingPlugins.dock') }
+                    onClick = { () => setDrawer(true) }
+                    title = { t('meetingPlugins.dock') }
+                    type = 'button'>
+                    <WindowIcon name = 'dock' />
+                    <span>{ minimized.length }</span>
+                </button>
+            </div>
+            {drawer && minimized.length > 0 && <Panel
+                drawer = { true }
+                onClose = { () => setDrawer(false) }
+                title = { t('meetingPlugins.dock') }>
                 {minimized.map(card => (
                     <button
+                        aria-label = { t('meetingPlugins.restore', { window: card.label }) }
+                        className = 'meeting-restore'
                         key = { card.id }
                         onClick = { () => {
-                            update(card.id, { mode: 'floating', rect: placements[card.id]?.rect });
+                            const state = placements[card.id];
+
+                            update(card.id, { mode: state.restoreGrid ? 'grid' : 'floating', rect: state.rect });
                             setFront(card.id);
+                            setDrawer(false);
                         } }
+                        title = { t('meetingPlugins.restore', { window: card.label }) }
                         type = 'button'>
-                        {t('meetingPlugins.restore', { window: card.label })}
+                        {card.avatarId ? <Avatar
+                            participantId = { card.avatarId }
+                            size = { 36 } /> : <span className = 'meeting-puzzle'><WindowIcon name = 'puzzle' /></span>}
+                        <strong>{ card.label }</strong>
+                        <WindowIcon name = 'restore' />
                     </button>
                 ))}
-                {dragging && <span>{ t('meetingPlugins.dock') }</span>}
-            </div>
+            </Panel>}
         </div>
     );
 }
@@ -235,6 +359,7 @@ function WindowShell({
     bounds, card, dock, floatingRect, front, mode, onGeometry, onInteract, onPointerDrag, onTargetDock
 }: IShellProps) {
     const { t } = useTranslation();
+    const toggleLabel = t(mode === 'floating' ? 'meetingPlugins.attach' : 'meetingPlugins.detach');
     const gesture = useRef<{ corner?: Corner; initial: Rect; originalMode: Placement; x: number; y: number; }>();
 
     const overDock = (e: React.PointerEvent) => {
@@ -285,7 +410,7 @@ function WindowShell({
             if (e.type === 'pointercancel') {
                 onGeometry({ mode: gesture.current.originalMode, rect: gesture.current.initial });
             } else if (!gesture.current.corner && overDock(e)) {
-                onGeometry({ mode: 'minimized', rect: floatingRect });
+                onGeometry({ mode: 'minimized', rect: floatingRect, restoreGrid: gesture.current.originalMode === 'grid' });
             }
             gesture.current = undefined;
             onPointerDrag(false);
@@ -332,16 +457,22 @@ function WindowShell({
                 tabIndex = { 0 }>
                 <span title = { card.label }>{ card.label }</span>
                 <button
+                    aria-label = { toggleLabel }
                     onClick = { () => {
                         onInteract();
                         onGeometry({ mode: mode === 'floating' ? 'grid' : 'floating', rect: floatingRect });
                     } }
+                    title = { toggleLabel }
                     type = 'button'>
-                    { t(mode === 'floating' ? 'meetingPlugins.attach' : 'meetingPlugins.detach') }
+                    <WindowIcon name = { mode === 'floating' ? 'attach' : 'detach' } />
                 </button>
                 <button
-                    onClick = { () => onGeometry({ mode: 'minimized', rect: floatingRect }) }
-                    type = 'button'>{ t('meetingPlugins.minimize') }</button>
+                    aria-label = { t('meetingPlugins.minimize') }
+                    onClick = { () => onGeometry({ mode: 'minimized', rect: floatingRect, restoreGrid: mode === 'grid' }) }
+                    title = { t('meetingPlugins.minimize') }
+                    type = 'button'>
+                    <WindowIcon name = 'minimize' />
+                </button>
             </header>
             <div className = 'meeting-window-content'>{ card.content }</div>
             {mode === 'floating' && corners.map(corner => (

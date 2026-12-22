@@ -69,15 +69,48 @@ local function sources(event)
     room._streamapi_sources[id] = next_sources;
 end
 
+-- XEP-0198 events belong to the client VirtualHost, not the MUC component.
+local watched = {};
+local function watch_session(occupant)
+    local host = prosody.hosts[jid.host(occupant.jid)];
+    if not host or watched[host] then return; end
+    watched[host] = true;
+    local function connection(session, kind)
+        if not session or not session.full_jid then return; end
+        for room in muc.each_room() do
+            local member = room:get_occupant_by_real_jid(session.full_jid);
+            if member and not util.is_focus(member.nick) then
+                publish(room, kind, jid.resource(member.nick));
+            end
+        end
+    end
+    module:hook_object_event(host.events, "smacks-hibernation-start", function(event)
+        connection(event.origin, "participant.reconnecting");
+    end);
+    module:hook_object_event(host.events, "smacks-hibernation-end", function(event)
+        connection(event.resumed, "participant.reconnected");
+    end);
+end
+
 module:hook("muc-room-created", function(e) publish(e.room, "call.started"); end, -10);
 module:hook("muc-room-destroyed", function(e) publish(e.room, "call.ended"); end);
 module:hook("muc-occupant-joined", function(e)
     if not util.is_focus(e.occupant.nick) then
+        watch_session(e.occupant);
         publish(e.room, "participant.joined", jid.resource(e.occupant.nick)); sources(e);
     end
 end);
 module:hook("muc-broadcast-presence", function(e)
-    if e.occupant.role and e.occupant.role ~= "none" then sources(e); end
+    if e.occupant.role and e.occupant.role ~= "none" then
+        sources(e);
+    elseif e.x and not util.is_focus(e.occupant.nick) then
+        for status in e.x:childtags("status") do
+            if status.attr.code == "307" or status.attr.code == "301" then
+                publish(e.room, "participant.kicked", jid.resource(e.occupant.nick));
+                break;
+            end
+        end
+    end
 end, -10);
 module:hook("muc-occupant-left", function(e)
     if util.is_focus(e.occupant.nick) then return; end

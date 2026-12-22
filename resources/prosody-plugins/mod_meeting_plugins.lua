@@ -19,12 +19,15 @@ local namespace = "urn:jitsi:meeting-plugins:1";
 local in_flight = {};
 module:hook("muc-occupant-joined", function(event)
     local room = event.room;
+    room._meeting_plugins_members = room._meeting_plugins_members or {};
+    room._meeting_plugins_members[event.occupant.nick] = uuid();
     room._meeting_plugins_join_times = room._meeting_plugins_join_times or {};
     room._meeting_plugins_join_times[event.occupant.nick] = os.time() * 1000;
 end);
 module:hook("muc-occupant-left", function(event)
     if event.room._meeting_plugins_join_times then
         event.room._meeting_plugins_join_times[event.occupant.nick] = nil;
+        event.room._meeting_plugins_members[event.occupant.nick] = nil;
     end
 end);
 local function request(base, path, body)
@@ -65,13 +68,21 @@ local function current_occupant(room, caller, state)
     return room:get_occupant_by_real_jid(caller);
 end
 
+-- cjson decodes JSON null as a truthy userdata. Pending and failed activations
+-- can have only the requested version and registry populated.
+local function selection(binding, field, fallback)
+    local value = binding[field];
+    if value == nil or value == json.null then return binding[fallback]; end
+    return value;
+end
+
 local function refresh(state, entry)
     if not entry.activationId then return nil; end
     local response = request(manager, "/v1/activations/" .. entry.activationId);
     if not response or response.activationId ~= entry.activationId or response.callId ~= state.call
         or response.pluginId ~= entry.pluginId
-        or (response.pluginVersion or response.requestedVersion) ~= entry.pluginVersion
-        or (response.registryId or response.requestedRegistryId) ~= entry.registryId
+        or selection(response, "pluginVersion", "requestedVersion") ~= entry.pluginVersion
+        or selection(response, "registryId", "requestedRegistryId") ~= entry.registryId
         or type(response.state) ~= "string" then return nil; end
     entry.state = response.state;
     entry.failureCode = response.failureCode;
@@ -79,6 +90,154 @@ local function refresh(state, entry)
         activationId = entry.activationId, pluginId = entry.pluginId, pluginVersion = entry.pluginVersion,
         state = entry.state, failureCode = entry.failureCode, ui = entry.ui
     };
+end
+
+-- Credentials and destinations come from the MUC configuration, never the manifest.
+local secure = module:get_option("meeting_plugins_secure", {});
+local hashes = require "util.hashes";
+local random = require "util.random";
+local base64 = require "util.encodings".base64;
+local grants = require "util.cache".new(10000);
+local wire = require "util.json";
+local array = require "util.array";
+local util = module:require "util";
+local credentials = {};
+for plugin, config in pairs(secure) do
+    assert(identifier(plugin) and type(config.credential) == "string" and #config.credential >= 32
+        and not credentials[config.credential], "Invalid or duplicate plugin credential");
+    assert(config.url:match("^https://[^@?#%s]+$") and config.api_base_url:match("^https://[^@?#%s]+$")
+        and config.api_base_url:sub(-1) ~= "/", "Invalid secure plugin destination");
+    credentials[config.credential] = plugin;
+end
+
+local function timestamp(seconds)
+    return os.date("!%Y-%m-%dT%H:%M:%SZ", seconds or os.time());
+end
+
+local function nonempty(value)
+    if type(value) == "string" and value:find("%S") then return value; end
+end
+
+local function member_facts(plugin, call, actor)
+    local session = prosody.full_sessions[actor.jid];
+    local profile = session and session.auth_token and session.jitsi_meet_context_user;
+    local account = profile and nonempty(profile.id);
+    local endpoint = jid.resource(actor.nick);
+    local kind = account and "account" or "session";
+    local subject = table.concat({plugin, call, kind, account or endpoint}, "\0");
+    return {
+        session = { id = endpoint },
+        subjectId = hashes.hmac_sha256(secure[plugin].credential, subject, true),
+        identity = { kind = kind, identified = not not account },
+        platformRole = actor.role == "moderator" and "moderator" or "speaker",
+        platformPermissions = { meetingJoin = true }
+    };
+end
+
+local function issue(room, caller, state, activation, context)
+    local entry;
+    for plugin, item in pairs(state.entries) do
+        if secure[plugin] and item.activationId == activation then entry = item; break; end
+    end
+    if not entry or not entry.ui or not entry.ui.secureLaunch then return nil, "forbidden"; end
+    local original = current_occupant(room, caller, state);
+    local membership = original and room._meeting_plugins_members and room._meeting_plugins_members[original.nick];
+    if not membership then return nil, "forbidden"; end
+    local view = refresh(state, entry);
+    if not view then return nil, "service-unavailable"; end
+    local actor = current_occupant(room, caller, state);
+    if view.state ~= "ACTIVE" or not actor or actor.jid ~= caller or state.entries[entry.pluginId] ~= entry
+        or room._meeting_plugins_members[actor.nick] ~= membership or jid.resource(actor.nick) ~= context.session.id then return nil, "forbidden"; end
+    local facts = member_facts(entry.pluginId, state.call, actor);
+    local token = base64.encode(random.bytes(32)):gsub("%+", "-"):gsub("/", "_"):gsub("=", "");
+    local expires = os.time() + 300;
+    grants:set(hashes.sha256(token), {
+        entry = entry, caller = caller, subject = facts.subjectId, expires = expires,
+        membership = membership, endpoint = facts.session.id
+    });
+    for key, value in pairs(facts) do context[key] = value; end
+    context.schemaVersion, context.pluginId, context.activationId = 2, entry.pluginId, activation;
+    context.runtimeCallId, context.roomId = state.call, jid.node(room.jid);
+    context.apiBaseUrl = secure[entry.pluginId].api_base_url;
+    context.accessToken, context.expiresAt = token, timestamp(expires);
+    return context;
+end
+
+local function response(code, body)
+    return { status_code = code, headers = { content_type = "application/json", cache_control = "no-store" },
+        body = wire.encode(body or { status = code }) };
+end
+
+local function service(event)
+    local req = event.request;
+    local plugin;
+    for credential, id in pairs(credentials) do
+        if hashes.equals(req.headers.authorization or "", "Bearer " .. credential) then plugin = id; break; end
+    end
+    if not plugin then return response(401); end
+    local activation, op = req.path:match("^/internal%-api/v1/plugin%-services/activations/([%x%-]+)/([%a/]+)$");
+    if not activation or #activation ~= 36 or req.url.query then return response(422); end
+    local grant;
+    if op == "grants/verify" and req.method == "POST" then
+        local input = req.body and #req.body <= 512 and json.decode(req.body);
+        if type(input) ~= "table" or type(input.accessToken) ~= "string" or #input.accessToken ~= 43
+            or next(input) ~= "accessToken" or next(input, "accessToken") then return response(422); end
+        grant = grants:get(hashes.sha256(input.accessToken));
+        if not grant or grant.entry.activationId ~= activation or grant.entry.pluginId ~= plugin
+            or grant.expires <= os.time() then return response(401); end
+    elseif req.method ~= "GET" or (op ~= "roster" and op ~= "lifecycle") or (req.body or "") ~= "" then
+        return response(422);
+    end
+
+    local binding = request(manager, "/v1/activations/" .. activation);
+    if not binding then return response(503); end
+    if binding.pluginId ~= plugin or binding.activationId ~= activation or not identifier(binding.callId)
+        or selection(binding, "registryId", "requestedRegistryId") ~= registry_id then return response(404); end
+    local room;
+    for candidate in muc.each_room() do
+        if candidate._data.meetingId == binding.callId then room = candidate; break; end
+    end
+    local result = { schemaVersion = 2, pluginId = plugin, activationId = activation,
+        runtimeCallId = binding.callId, roomId = room and jid.node(room.jid) or wire.null };
+    if op == "lifecycle" and (binding.state == "ACTIVE" or binding.state == "STOPPED") then
+        result.state = room and "ACTIVE" or "ENDED";
+        result.observedAt, result.endedAt = timestamp(), wire.null;
+        return response(200, result);
+    end
+    local state = room and room_state(room);
+    local entry = state and state.entries[plugin];
+    if binding.state ~= "ACTIVE" or not entry or entry.activationId ~= activation
+        or selection(binding, "pluginVersion", "requestedVersion") ~= entry.pluginVersion then return response(403); end
+    if grant then
+        local actor = current_occupant(room, grant.caller, state);
+        if not actor or grant.entry ~= entry or actor.jid ~= grant.caller or grant.expires <= os.time()
+            or room._meeting_plugins_members[actor.nick] ~= grant.membership then return response(401); end
+        local facts = member_facts(plugin, state.call, actor);
+        if grant.subject ~= facts.subjectId or grant.endpoint ~= facts.session.id then return response(401); end
+        for key, value in pairs(facts) do result[key] = value; end
+        result.audience, result.scopes = secure[plugin].api_base_url, { "plugin.api" };
+        result.checkedAt, result.expiresAt = timestamp(), timestamp(grant.expires);
+    else
+        state.version = (state.version or 0) + 1;
+        result.version, result.capturedAt, result.members = state.version, timestamp(), array();
+        for nick, actor in room:each_occupant() do
+            if not util.is_focus(nick) then
+                table.insert(result.members, member_facts(plugin, state.call, actor));
+            end
+        end
+        result.observedAt = timestamp();
+    end
+    return response(200, result);
+end
+
+if next(secure) then
+    assert(manager, "Secure plugins require Plugin Manager");
+    module:depends("http");
+    local function route(event)
+        return util.async_handler_wrapper(event, service);
+    end
+    module:provides("http", { default_path = "/internal-api/v1/plugin-services/activations",
+        route = { ["POST /*"] = route, ["GET /*"] = route } });
 end
 
 local function list_activations(room, caller, state)
@@ -128,13 +287,17 @@ local function prepare(room, caller, state, plugin, version)
     local frontend = configuration.manifest.frontend;
     local ui = type(frontend) == "table" and type(frontend["url-web"]) == "string"
         and { title = configuration.manifest.name or plugin, url = frontend["url-web"] } or nil;
+    if secure[plugin] then
+        if not ui or ui.url ~= secure[plugin].url then return nil, "forbidden"; end
+        ui.secureLaunch = true;
+    end
     return {
         pluginId = plugin, pluginVersion = version, registryId = configuration.registryId, ui = ui,
         registration = {
             pluginId = plugin, pluginVersion = version, pluginRegistryId = configuration.registryId,
             callId = state.call, requestedBy = jid.resource(occupant.nick), idempotencyKey = uuid(),
             initialContext = {
-                callId = state.call, participantCount = #participants, participants = participants,
+                callId = state.call, roomName = jid.node(room.jid), participantCount = #participants, participants = participants,
                 snapshot = { capturedAt = os.date("!%Y-%m-%dT%H:%M:%SZ"), source = "call-backend",
                     consistency = "partial" }
             }
@@ -189,13 +352,18 @@ local function handle(room, caller, state, input)
         local actor = current_occupant(room, caller, state);
         local presence = actor:get_presence(caller);
         local session = prosody.full_sessions[caller];
-        local profile = session and session.jitsi_meet_context_user;
+        local profile = session and session.auth_token and session.jitsi_meet_context_user;
+        local user_id = profile and nonempty(profile.id);
         local id = jid.resource(actor.nick);
         local name = presence and presence:get_child_text("nick", "http://jabber.org/protocol/nick");
-        return { call = { id = state.call, name = jid.node(room.jid) },
-            session = { id = id }, user = { id = profile and profile.id or id,
-                displayName = name or profile and profile.name or id,
-                photoUrl = profile and profile.avatar or nil, isGuest = not (profile and profile.id) } };
+        local context = { call = { id = state.call, name = jid.node(room.jid) },
+            session = { id = id }, user = { id = user_id or id,
+                displayName = nonempty(name) or profile and nonempty(profile.name) or id,
+                photoUrl = profile and nonempty(profile.avatar) or nil, isGuest = not user_id } };
+        if input.activationId ~= nil then
+            return issue(room, caller, state, input.activationId, context);
+        end
+        return context;
     elseif input.op == "activations" then
         return list_activations(room, caller, state);
     elseif input.op == "catalog" or input.op == "versions" or input.op == "manifest" then

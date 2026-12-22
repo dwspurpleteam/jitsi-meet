@@ -2,13 +2,31 @@ import type { IJitsiConference } from '../base/conference/reducer';
 
 export const NS = 'urn:jitsi:meeting-plugins:1';
 
+const filteredLogs = new WeakSet<Array<[number, string, string]>>();
+
+export function redactLaunchIqLogs(log: Array<[number, string, string]>): void {
+    if (filteredLogs.has(log)) {
+        return;
+    }
+    const append = log.push.bind(log);
+
+    // The pinned Strophe logger appends raw XMPP input before dispatching IQ handlers.
+    log.push = (...entries) => append(...entries.map(([ time, direction, stanza ]): [number, string, string] => [
+        time,
+        direction,
+        direction === 'incoming' && stanza.includes(NS) && stanza.includes('accessToken')
+            ? '[Plugin launch IQ response redacted]' : stanza
+    ]));
+    filteredLogs.add(log);
+}
+
 export interface IActivation {
     activationId: string;
     failureCode?: string;
     pluginId: string;
     pluginVersion: string;
     state: string;
-    ui?: { title: string; url: string; };
+    ui?: { secureLaunch?: boolean; title: string; url: string; };
 }
 
 export interface IActivationList {
@@ -30,7 +48,12 @@ export interface IPluginQuery {
     version?: string;
 }
 
-export async function query<T>(conference: IJitsiConference, input: IPluginQuery): Promise<T> {
+export async function query<T>(conference: IJitsiConference, input: IPluginQuery, timeout = 25000): Promise<T> {
+    const connection = conference.room.connection;
+
+    if (input.op === 'context' && input.activationId && connection?.logger) {
+        redactLaunchIqLogs(connection.logger.log);
+    }
     const iq = document.createElementNS('jabber:client', 'iq');
 
     // Strophe serializes attributes explicitly and does not infer namespace declarations.
@@ -42,7 +65,7 @@ export async function query<T>(conference: IJitsiConference, input: IPluginQuery
     payload.setAttribute('xmlns', NS);
     payload.textContent = JSON.stringify(input);
     iq.append(payload);
-    const result = await conference.room.connection?.sendIQ2(iq, { timeout: 25000 });
+    const result = await connection?.sendIQ2(iq, { timeout });
 
     if (result?.getAttribute('from') !== conference.room.roomjid) {
         throw new Error('Unexpected plugin response sender');
@@ -76,14 +99,18 @@ export async function pages<T>(conference: IJitsiConference, input: IPluginQuery
     }
 }
 
-export function iframeUrl(value: string, callId: string): string | undefined {
+export function iframeUrl(value: string, callId: string, activationId?: string): string | undefined {
     try {
         const url = new URL(value);
 
         if (url.protocol !== 'https:' || url.username || url.password) {
             return undefined;
         }
-        url.searchParams.set('callId', callId);
+        if (activationId) {
+            url.searchParams.set('activationId', activationId);
+        } else {
+            url.searchParams.set('callId', callId);
+        }
 
         return url.href;
     } catch {

@@ -1,12 +1,33 @@
 /* eslint-disable react/no-multi-comp, react/jsx-no-bind */
+import type { LaunchParams } from '@dwspurpleteam/plugin-frontend-sdk';
 import React, { ReactNode, createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { useSelector } from 'react-redux';
+import { useSelector, useStore } from 'react-redux';
 
 import { IReduxState } from '../app/types';
 import { IJitsiConference } from '../base/conference/reducer';
 import { JitsiConferenceEvents } from '../base/lib-jitsi-meet';
 
 import { IActivation, IActivationList, IPluginQuery, query } from './api';
+
+interface IPluginFrame {
+    documentNonce?: string;
+    element: HTMLIFrameElement;
+    pluginId: string;
+    secureLaunch: boolean;
+}
+
+interface IFrameBinding extends IPluginFrame {
+    ready: boolean;
+    requests: Map<MessagePort, number>;
+}
+
+function closeRequests(binding: IFrameBinding) {
+    for (const [ port, timer ] of binding.requests) {
+        window.clearTimeout(timer);
+        port.close();
+    }
+    binding.requests.clear();
+}
 
 interface IHost {
     activations: IActivation[];
@@ -16,7 +37,7 @@ interface IHost {
     conference: IJitsiConference;
     frameReady: (activationId: string) => void;
     refresh: (operation?: IPluginQuery) => Promise<void>;
-    registerFrame: (activationId: string, frame: HTMLIFrameElement | null) => void;
+    registerFrame: (activationId: string, frame: IPluginFrame | null) => void;
     setCatalogOpen: (open: boolean) => void;
     syncFailed: boolean;
 }
@@ -30,13 +51,14 @@ export function usePluginHost() {
 function MeetingHost({ callId, children, conference }: {
     callId: string; children: ReactNode; conference?: IJitsiConference;
 }) {
-    const [ snapshot, setSnapshot ] = useState<IActivationList & { callId?: string; }>({ activations: [], canActivate: false });
+    const [ snapshot, setSnapshot ] = useState<IActivationList & { callId?: string; conference?: IJitsiConference; }>({
+        activations: [], canActivate: false
+    });
     const [ catalogOpen, setCatalogOpen ] = useState(false);
     const [ syncFailed, setSyncFailed ] = useState(false);
-    const frames = useRef(new Map<string, HTMLIFrameElement>());
-    const loaded = useRef(new Set<string>());
+    const store = useStore<IReduxState>();
+    const frames = useRef(new Map<string, IFrameBinding>());
     const pending = useRef<Array<{ activationId: string; data: Record<string, unknown>; expiresAt: number; }>>([]);
-    const context = useRef<Record<string, unknown> | undefined>(undefined);
     const requestVersion = useRef(0);
 
     const refresh = useCallback(async (operation?: IPluginQuery) => {
@@ -52,7 +74,9 @@ function MeetingHost({ callId, children, conference }: {
             const result = await query<IActivationList>(conference, { op: 'activations' });
 
             if (version === requestVersion.current) {
-                setSnapshot({ ...result, callId, activations: Array.isArray(result.activations) ? result.activations : [] });
+                setSnapshot({
+                    ...result, callId, conference, activations: Array.isArray(result.activations) ? result.activations : []
+                });
                 setSyncFailed(false);
             }
         } catch {
@@ -62,25 +86,36 @@ function MeetingHost({ callId, children, conference }: {
         }
     }, [ callId, conference ]);
 
-    const registerFrame = useCallback((activationId: string, frame: HTMLIFrameElement | null) => {
+    const registerFrame = useCallback((activationId: string, frame: IPluginFrame | null) => {
+        const previous = frames.current.get(activationId);
+
+        if (previous) {
+            closeRequests(previous);
+        }
         if (frame) {
-            frames.current.set(activationId, frame);
+            frames.current.set(activationId, { ...frame, ready: false, requests: new Map() });
         } else {
             frames.current.delete(activationId);
-            loaded.current.delete(activationId);
         }
     }, []);
 
     const frameReady = useCallback((activationId: string) => {
-        loaded.current.add(activationId);
-        const frame = frames.current.get(activationId);
+        const binding = frames.current.get(activationId);
+
+        if (!binding) {
+            return;
+        }
+        if (binding.ready) {
+            closeRequests(binding);
+        }
+        binding.ready = true;
 
         pending.current = pending.current.filter(event => {
             if (event.expiresAt < Date.now()) {
                 return false;
             }
             if (event.activationId === activationId) {
-                frame?.contentWindow?.postMessage(event.data, '*');
+                binding.element.contentWindow?.postMessage(event.data, '*');
 
                 return false;
             }
@@ -93,49 +128,101 @@ function MeetingHost({ callId, children, conference }: {
         setSnapshot({ activations: [], canActivate: false });
         setCatalogOpen(false);
         setSyncFailed(false);
-        context.current = undefined;
         pending.current = [];
         if (!conference || !callId) {
             return;
         }
         let current = true;
-        const loadContext = () => query<Record<string, unknown>>(conference, { op: 'context' }).then(result => {
-            if (current) {
-                context.current = result;
-            }
-        }).catch(() => undefined);
-
-        const receive = (event: MessageEvent) => {
-            const data = event.data;
-
-            if (event.origin !== 'null' || data?.type !== 'PluginGetLaunchParams'
-                || typeof data.requestId !== 'string' || data.requestId.length > 128) {
+        const receive = async (event: MessageEvent) => {
+            if (event.origin !== 'null' || event.data?.type !== 'PluginGetLaunchParams') {
                 return;
             }
-            const frame = Array.from(frames.current.values()).find(item => item.contentWindow === event.source);
+            const entry = Array.from(frames.current.entries()).find(([ , binding ]) =>
+                binding.element.contentWindow === event.source);
 
-            if (!frame) {
+            if (!entry || !event.source) {
                 return;
             }
-            const respond = () => {
-                if (!current || !Array.from(frames.current.values()).includes(frame)) {
+            const [ activationId, binding ] = entry;
+            const sessionId = String(conference.myUserId() ?? '');
+            const connection = conference.room.connection;
+            const isCurrent = () => current && sessionId && frames.current.get(activationId) === binding
+                && store.getState()['features/base/conference'].conference === conference
+                && connection === conference.room.connection && sessionId === conference.myUserId()
+                && callId === conference.getMeetingUniqueId() && binding.element.contentWindow === event.source;
+
+            if (event.ports.length === 0 && !binding.secureLaunch && event.data.schemaVersion === undefined) {
+                // Legacy Attendance releases have no MessageChannel support and receive only display context.
+                const { requestId } = event.data;
+
+                if (typeof requestId !== 'string' || !requestId || requestId.length > 128 || !isCurrent()) {
                     return;
                 }
-                frame.contentWindow?.postMessage(context.current ? {
-                    type: 'PluginGetLaunchParamsResult',
-                    requestId: data.requestId,
-                    data: context.current
-                } : {
-                    type: 'PluginGetLaunchParamsError',
-                    requestId: data.requestId,
-                    error: { code: 'LAUNCH_CONTEXT_NOT_READY', message: 'Meeting context is unavailable' }
-                }, '*');
-            };
+                try {
+                    const { call, session, user } = await query<LaunchParams>(conference, { op: 'context' }, 4000);
 
-            if (context.current) {
-                respond();
-            } else {
-                void loadContext().then(respond);
+                    if (isCurrent() && session.id === sessionId && call.id === callId) {
+                        binding.element.contentWindow?.postMessage({
+                            type: 'PluginGetLaunchParamsResult', requestId, data: { call, session, user }
+                        }, '*');
+                    }
+                } catch {
+                    if (isCurrent()) {
+                        binding.element.contentWindow?.postMessage({
+                            type: 'PluginGetLaunchParamsError', requestId,
+                            error: { code: 'LAUNCH_CONTEXT_NOT_READY', message: 'Meeting context is unavailable' }
+                        }, '*');
+                    }
+                }
+
+                return;
+            }
+            if (event.ports.length !== 1 || !isCurrent() || binding.requests.size >= 4) {
+                event.ports.forEach(port => port.close());
+
+                return;
+            }
+            const [ port ] = event.ports;
+            const timer = window.setTimeout(() => {
+                binding.requests.delete(port);
+                port.close();
+            }, 4500);
+
+            binding.requests.set(port, timer);
+            try {
+                const launch = await import('./launch');
+
+                if (!isCurrent() || !binding.requests.has(port)) {
+                    return;
+                }
+                const request = launch.parseGetLaunchContextMessage(event.data);
+                const sendError = (code: string) => port.postMessage({
+                    schemaVersion: 2, requestId: request.requestId, nonce: request.nonce,
+                    type: 'PluginGetLaunchParamsError', error: { code }
+                });
+
+                if (!launch.matchesLaunchFrame(request, activationId, binding.secureLaunch, binding.documentNonce)) {
+                    sendError('ACCESS_DENIED');
+
+                    return;
+                }
+                try {
+                    const context = await query(conference, { op: 'context', activationId: request.activationId }, 4000);
+
+                    if (isCurrent() && binding.requests.has(port)) {
+                        port.postMessage(launch.launchResult(request, context, callId, sessionId, binding.pluginId));
+                    }
+                } catch {
+                    if (isCurrent() && binding.requests.has(port)) {
+                        sendError('CONTEXT_NOT_READY');
+                    }
+                }
+            } catch {
+                // Ignore malformed requests and close the port if the launch module could not load.
+            } finally {
+                window.clearTimeout(timer);
+                binding.requests.delete(port);
+                port.close();
             }
         };
 
@@ -145,15 +232,16 @@ function MeetingHost({ callId, children, conference }: {
                 || typeof data.data !== 'string' || data.data.length > 15360) {
                 return;
             }
-            if (loaded.current.has(data.activationId)) {
-                frames.current.get(data.activationId)?.contentWindow?.postMessage(data, '*');
+            const binding = frames.current.get(data.activationId);
+
+            if (binding?.ready) {
+                binding.element.contentWindow?.postMessage(data, '*');
             } else {
                 pending.current = pending.current.filter(event => event.expiresAt >= Date.now()).slice(-63);
                 pending.current.push({ activationId: data.activationId, data, expiresAt: Date.now() + 10000 });
             }
         };
 
-        void loadContext();
         void refresh();
         const timer = window.setInterval(() => void refresh(), 5000);
 
@@ -162,18 +250,21 @@ function MeetingHost({ callId, children, conference }: {
 
         return () => {
             current = false;
+            frames.current.forEach(closeRequests);
             requestVersion.current++;
             window.clearInterval(timer);
             window.removeEventListener('message', receive);
             conference.off(JitsiConferenceEvents.NON_PARTICIPANT_MESSAGE_RECEIVED, receiveResult);
         };
-    }, [ callId, conference, refresh ]);
+    }, [ callId, conference, refresh, store ]);
+
+    const currentSnapshot = snapshot.callId === callId && snapshot.conference === conference;
 
     return (
         <PluginContext.Provider
             value = { conference && callId ? {
-                activations: snapshot.callId === callId ? snapshot.activations : [],
-                canActivate: snapshot.callId === callId && snapshot.canActivate,
+                activations: currentSnapshot ? snapshot.activations : [],
+                canActivate: currentSnapshot && snapshot.canActivate,
                 callId, catalogOpen, conference, frameReady, refresh, registerFrame, setCatalogOpen, syncFailed
             } : undefined }>
             { children }

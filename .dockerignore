@@ -1,0 +1,11 @@
+.git
+node_modules
+libs
+build
+css/all.css
+css/all.css.map
+android/.gradle
+android/app/build
+ios/Pods
+.env*
+npm-debug.log

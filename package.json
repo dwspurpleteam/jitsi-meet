@@ -19,6 +19,7 @@
     "@amplitude/analytics-browser": "2.17.12",
     "@amplitude/analytics-react-native": "1.5.16",
     "@braintree/sanitize-url": "7.0.0",
+    "@dwspurpleteam/plugin-frontend-sdk": "file:vendor/plugin-frontend-sdk-0.2.0.tgz",
     "@emotion/cache": "11.11.0",
     "@emotion/react": "11.10.6",
     "@emotion/styled": "11.10.6",

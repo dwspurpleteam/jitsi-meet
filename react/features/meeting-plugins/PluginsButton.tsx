@@ -6,6 +6,7 @@ import ContextMenuItem from '../base/ui/components/web/ContextMenuItem';
 import { setOverflowMenuVisible } from '../toolbox/actions.web';
 
 import { usePluginHost } from './PluginHost';
+import WindowIcon from './WindowIcon';
 
 export default function PluginsButton() {
     const host = usePluginHost();
@@ -19,6 +20,7 @@ export default function PluginsButton() {
 
     return (
         <ContextMenuItem
+            customIcon = { <WindowIcon name = 'puzzle' /> }
             onClick = { open }
             role = 'menuitem'
             testId = 'meeting-plugins-button'
