@@ -1038,6 +1038,50 @@
         "promptTitleVideo": "Do you want people to see you in the meeting?",
         "tryAgain": "Try again"
     },
+    "meetingPlugins": {
+        "access": {
+            "call_ended": "Call end",
+            "participant_connection_aborted": "Connection loss",
+            "participant_joined": "Joins",
+            "participant_kicked": "Removals",
+            "participant_left": "Departures",
+            "participant_reconnected": "Reconnected",
+            "participant_reconnecting": "Reconnecting",
+            "participants": "Participant list"
+        },
+        "activate": "Activate",
+        "attach": "Dock",
+        "close": "Close",
+        "deactivate": "Disconnect",
+        "detach": "Float",
+        "dock": "Minimized windows",
+        "empty": "No plugins are available.",
+        "error": "The plugin service is unavailable.",
+        "frameError": "The plugin page could not be loaded.",
+        "frameLoading": "Loading plugin…",
+        "loading": "Loading plugins…",
+        "minimize": "Minimize",
+        "move": "Move window",
+        "noPermissions": "No permissions requested.",
+        "pending": "Updating…",
+        "permissions": "Requested permissions",
+        "resize": {
+            "ne": "Resize from top right",
+            "nw": "Resize from top left",
+            "se": "Resize from bottom right",
+            "sw": "Resize from bottom left"
+        },
+        "restore": "Restore {{window}}",
+        "retry": "Retry",
+        "states": {
+            "ACTIVE": "Active",
+            "FAILED": "Failed",
+            "STOPPING": "Stopping…"
+        },
+        "strip": "Resize filmstrip",
+        "title": "Plugins",
+        "version": "Version"
+    },
     "multiScreen": {
         "noParticipants": "No participants",
         "openFailed": "Something went wrong. Please try again.",
@@ -1623,50 +1667,6 @@
         "endedTitle": "Timer ended"
     },
     "toggleTopPanelLabel": "Toggle top panel",
-    "meetingPlugins": {
-        "title": "Plugins",
-        "close": "Close",
-        "loading": "Loading plugins…",
-        "error": "The plugin service is unavailable.",
-        "frameError": "The plugin page could not be loaded.",
-        "frameLoading": "Loading plugin…",
-        "retry": "Retry",
-        "empty": "No plugins are available.",
-        "version": "Version",
-        "permissions": "Requested permissions",
-        "noPermissions": "No permissions requested.",
-        "activate": "Activate",
-        "deactivate": "Disconnect",
-        "dock": "Minimized windows",
-        "restore": "Restore {{window}}",
-        "move": "Move window",
-        "attach": "Dock",
-        "detach": "Float",
-        "minimize": "Minimize",
-        "strip": "Resize filmstrip",
-        "pending": "Updating…",
-        "states": {
-            "ACTIVE": "Active",
-            "STOPPING": "Stopping…",
-            "FAILED": "Failed"
-        },
-        "access": {
-            "participants": "Participant list",
-            "participant_joined": "Joins",
-            "participant_left": "Departures",
-            "participant_connection_aborted": "Connection loss",
-            "participant_reconnecting": "Reconnecting",
-            "participant_reconnected": "Reconnected",
-            "participant_kicked": "Removals",
-            "call_ended": "Call end"
-        },
-        "resize": {
-            "nw": "Resize from top left",
-            "ne": "Resize from top right",
-            "sw": "Resize from bottom left",
-            "se": "Resize from bottom right"
-        }
-    },
     "toolbar": {
         "Settings": "Settings",
         "accessibilityLabel": {

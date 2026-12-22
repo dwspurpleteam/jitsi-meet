@@ -196,7 +196,6 @@ export interface IVirtualBackgroundConfig {
 }
 
 export interface IConfig {
-    meetingPlugins?: boolean;
     _desktopSharingSourceDevice?: string;
     _immediateReloadThreshold?: string;
     _peerConnStatusOutOfLastNTimeout?: number;
@@ -588,6 +587,7 @@ export interface IConfig {
     logging?: ILoggingConfig;
     mainToolbarButtons?: Array<Array<string>>;
     maxFullResolutionParticipants?: number;
+    meetingPlugins?: boolean;
     microsoftApiApplicationClientID?: string;
     moderatedRoomServiceUrl?: string;
     mouseMoveCallbackInterval?: number;
