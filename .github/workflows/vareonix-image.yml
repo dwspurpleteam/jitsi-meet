@@ -25,6 +25,12 @@ jobs:
           file: Dockerfile.vareonix
           push: true
           tags: ghcr.io/dwspurpleteam/jitsi-meet:${{ github.sha }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.prosody-vareonix
+          push: true
+          tags: ghcr.io/dwspurpleteam/jitsiprosody:${{ github.sha }}
       - name: Check containers
         env:
           IMAGE: ghcr.io/dwspurpleteam/jitsi-meet:${{ github.sha }}
@@ -49,3 +55,4 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           gh api repos/dwspurpleteam/deployer/dispatches -f event_type=image -f 'client_payload[service]=jitsiweb' -f "client_payload[sha]=$SHA" -f "client_payload[repository]=$REPOSITORY"
+          gh api repos/dwspurpleteam/deployer/dispatches -f event_type=image -f 'client_payload[service]=jitsiprosody' -f "client_payload[sha]=$SHA" -f "client_payload[repository]=$REPOSITORY"
