@@ -1,0 +1,5 @@
+FROM ghcr.io/jitsi/prosody:stable-11509-2
+LABEL org.opencontainers.image.source="https://github.com/dwspurpleteam/jitsi-meet"
+USER root
+COPY resources/prosody-plugins/mod_meeting_plugins.lua resources/prosody-plugins/mod_streamapi_events.lua /prosody-plugins/
+USER s6
