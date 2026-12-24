@@ -1,6 +1,10 @@
 name: Simple CI
 
-on: [pull_request]
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, labeled]
+
+# This fork deploys the browser client; mobile checks run only when a PR has `ci-mobile`.
 
 jobs:
   lint:
@@ -61,6 +65,7 @@ jobs:
       run: node config.js
   android-rn-bundle-build:
     name: Build mobile bundle (Android)
+    if: contains(github.event.pull_request.labels.*.name, 'ci-mobile')
     runs-on: macos-15
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
@@ -76,6 +81,7 @@ jobs:
     - run: npx react-native bundle --entry-file react/index.native.js --platform android --bundle-output /tmp/android.bundle --reset-cache
   ios-rn-bundle-build:
     name: Build mobile bundle (iOS)
+    if: contains(github.event.pull_request.labels.*.name, 'ci-mobile')
     runs-on: macos-15
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
@@ -115,6 +121,7 @@ jobs:
     - run: npx react-native bundle --entry-file react/index.native.js --platform ios --bundle-output /tmp/ios.bundle --reset-cache
   android-sdk-build:
     name: Build mobile SDK (Android)
+    if: contains(github.event.pull_request.labels.*.name, 'ci-mobile')
     runs-on: ubuntu-latest
     container: 
       image: reactnativecommunity/react-native-android:v18.0
@@ -155,6 +162,7 @@ jobs:
         git clean -dfx
   ios-sdk-build:
     name: Build mobile SDK (iOS)
+    if: contains(github.event.pull_request.labels.*.name, 'ci-mobile')
     runs-on: macos-15
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
@@ -214,6 +222,7 @@ jobs:
     - run: ls -lR ios/sdk/out
   react-native-sdk-build:
     name: Build mobile SDK (React Native)
+    if: contains(github.event.pull_request.labels.*.name, 'ci-mobile')
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
