@@ -61,6 +61,7 @@ export function setRemoteParticipants(participants: Array<string>) {
  * @param {number} startIndex - The start index from the remote participants array.
  * @param {number} endIndex - The end index from the remote participants array.
  * @param {number} fullyVisibleCount - The number of fully visible participants (excluding partially visible).
+ * @param {Array<string>} participantIds - Explicit visibility for a layout with floating windows.
  * @returns {{
  *      type: SET_VISIBLE_REMOTE_PARTICIPANTS,
  *      startIndex: number,
@@ -68,11 +69,13 @@ export function setRemoteParticipants(participants: Array<string>) {
  *      fullyVisibleCount: number
  * }}
  */
-export function setVisibleRemoteParticipants(startIndex: number, endIndex: number, fullyVisibleCount?: number) {
+export function setVisibleRemoteParticipants(
+        startIndex: number, endIndex: number, fullyVisibleCount?: number, participantIds?: string[]) {
     return {
         type: SET_VISIBLE_REMOTE_PARTICIPANTS,
         startIndex,
         endIndex,
-        fullyVisibleCount
+        fullyVisibleCount,
+        participantIds
     };
 }

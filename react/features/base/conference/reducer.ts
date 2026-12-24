@@ -272,6 +272,10 @@ export interface IConferenceState {
 }
 
 export interface IJitsiConferenceRoom {
+    connection?: {
+        logger?: { log: Array<[number, string, string]>; };
+        sendIQ2: (stanza: Element, options: { timeout: number; }) => Promise<Element>;
+    };
     locked: boolean;
     myroomjid: string;
     roomjid: string;

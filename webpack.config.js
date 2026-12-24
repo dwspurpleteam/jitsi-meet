@@ -390,7 +390,8 @@ module.exports = (_env, argv) => {
                 })
             ],
 
-            performance: getPerformanceHints(perfHintOptions, 3.6 * 1024 * 1024) },
+            // Include the shared meeting window and plugin catalog in the app bundle.
+            performance: getPerformanceHints(perfHintOptions, ((3.6 * 1024) + 24) * 1024) },
         { ...config,
             entry: {
                 'alwaysontop': './react/features/always-on-top/index.tsx'
